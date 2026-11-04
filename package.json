@@ -1,0 +1,37 @@
+{
+  "name": "dsh-codex-bridge",
+  "version": "0.3.0",
+  "description": "DeepSeek Harness 会话级 Codex 协作：共享工作区、计划、评审和逐步记录",
+  "type": "module",
+  "main": "./src/host.js",
+  "exports": {
+    ".": "./src/host.js",
+    "./client": "./src/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": ["src", "cordis.patch.yml", "README.md", "LICENSE", "CHANGELOG.md"],
+  "scripts": { "test": "node --test test/*.test.js", "check": "node --check src/host.js && node --check src/client.js && node --check src/bridge-service.js && node --check src/codex-runner.js && node --check src/codex-setup.js && node --check src/environment-check.js" },
+  "engines": { "node": ">=22.19.0", "dsh": ">=0.2.1-rc.3 <0.3.0-0" },
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5",
+    "@deepseek-ai/dsh-agent": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-scope": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-home-paths": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-conversation": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-session": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.1-rc.3 <0.3.0-0",
+    "@deepseek-ai/schemastery": "^3.18.5"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-session"]
+    }
+  }
+}

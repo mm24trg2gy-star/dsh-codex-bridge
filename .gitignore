@@ -1,0 +1,13 @@
+node_modules/
+*.tgz
+.test-workspace/
+.codex-bridge/
+dist/
+*.zip
+VERIFICATION.md
+.env
+.env.*
+!.env.example
+.codex/
+.dsh/
+*.log
