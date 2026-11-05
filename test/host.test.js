@@ -134,6 +134,36 @@ test('manual mode never invokes automatic hooks and UI run does not wake the age
   assert.equal(f.first.injected.length, 0);
 });
 
+test('vision is session-scoped, uses only new user attachments, and avoids repeated calls', async t => {
+  const f = fixture(t);
+  f.ctx.attachments = { imageHostPath: ref => join(f.workspace, ref.attachmentId + '.png') };
+  const image = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '图片里是什么？' }, { type: 'image', attachment: { attachmentId: 'image1' } }] };
+  await f.enable(f.first.id, { autoVision: true, mode: 'manual' });
+  await f.preStep(f.first, 1, [{ role: 'user', content: [{ type: 'text', text: '无图' }] }]);
+  await f.preStep(f.second, 1, [image]);
+  assert.equal(f.calls.length, 0);
+  const decision = await f.preStep(f.first, 1, [image]);
+  assert.deepEqual(f.calls[0].images, [join(f.workspace, 'image1.png')]);
+  assert.match(decision.messages.at(-1).content[0].text, /Codex 图片识别结果/);
+  await f.preStep(f.first, 1, [image]);
+  assert.equal(f.calls.length, 1);
+  await f.preStep(f.first, 2, [{ ...image, source: { kind: 'codex-bridge' } }]);
+  assert.equal(f.calls.length, 1);
+});
+
+test('vision quota and missing attachment failures are explicit', async t => {
+  const f = fixture(t);
+  const image = id => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'image', attachment: { attachmentId: id } }] });
+  await f.enable(f.first.id, { autoVision: true, mode: 'manual', maxCallsPerTurn: 1 });
+  let decision = await f.preStep(f.first, 1, [image('missing')]);
+  assert.match(decision.messages.at(-1).content[0].text, /自动识图失败.*无法读取图片/);
+  f.ctx.attachments = { imageHostPath: ref => join(f.workspace, ref.attachmentId) };
+  await f.preStep(f.first, 1, [image('one')]);
+  decision = await f.preStep(f.first, 1, [image('two')]);
+  assert.equal(f.calls.length, 1);
+  assert.match(decision.messages.at(-1).content[0].text, /自动识图失败.*已达上限/);
+});
+
 test('disabled/re-enabled session discards a late automatic result', async t => {
   let finish;
   const f = fixture(t, () => new Promise(resolve => { finish = resolve; }));

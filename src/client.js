@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const FEATURES = [["plan", "方案与决策"], ["review", "代码审查"], ["training", "训练结果分析"]];
     const DEFAULTS = {
       enabled: false, mode: "auto", features: ["plan", "review"],
-      shareHistory: true, shareRecords: true, recordSteps: true,
+      shareHistory: true, shareRecords: true, recordSteps: true, autoVision: false,
       model: "", maxCallsPerTurn: 3, timeoutSeconds: 300,
     };
 
@@ -73,6 +73,7 @@ window.__ModuleLoader__.load({
         shareHistory: s.shareHistory !== false,
         shareRecords: s.shareRecords !== false,
         recordSteps: s.recordSteps !== false,
+        autoVision: s.autoVision === true,
         model: typeof s.model === "string" ? s.model : "",
         maxCallsPerTurn: Number.isInteger(s.maxCallsPerTurn) ? s.maxCallsPerTurn : DEFAULTS.maxCallsPerTurn,
         timeoutSeconds: Number.isInteger(s.timeoutSeconds) ? s.timeoutSeconds : DEFAULTS.timeoutSeconds,
@@ -388,6 +389,8 @@ window.__ModuleLoader__.load({
             h(SetupPanel, { open, rpc, healthState, healthBusy, checkHealth, onHealth: acceptSetupHealth, running }),
             h("section", null, h("h3", null, "协作功能"),
               h("div", { className: "dcb-grid" }, FEATURES.map(([feature, label]) => h(React.Fragment, { key: feature }, check(label, draft.features.includes(feature), value => toggleFeature(feature, value), blocked)))),
+              check("自动识图（当前会话）", draft.autoVision, value => change("autoVision", value), blocked),
+              h("p", { className: "dcb-help" }, "收到图片时交给 Codex 分析，图片会发送给所配置的模型服务；占用本轮调用额度。"),
               h("label", { className: "dcb-label dcb-space" }, "调用模式",
                 h("select", { value: draft.mode, disabled: blocked, onChange: event => change("mode", event.target.value) },
                   h("option", { value: "auto" }, "自动协作"), h("option", { value: "manual" }, "仅手动请求"))),

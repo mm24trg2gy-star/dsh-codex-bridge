@@ -213,7 +213,9 @@ async function main() {
     await page.screenshot({ path: path.join(output, "setup.png"), fullPage: true });
     await page.getByText("安装教程与排错", { exact: true }).click();
     const enabled = page.getByRole("checkbox", { name: "在本会话启用协作" });
+    const vision = page.getByRole("checkbox", { name: "自动识图（当前会话）", exact: true });
     assert.equal(await enabled.isChecked(), false);
+    assert.equal(await vision.isChecked(), false);
     await enabled.click();
     await page.waitForFunction(() => document.querySelector('.dcb-entry').textContent.includes('已开启'));
     await page.getByText("模型与调用限制", { exact: true }).click();
@@ -225,11 +227,13 @@ async function main() {
     await page.getByRole("spinbutton", { name: "单次调用超时（秒）" }).fill("300");
     await page.getByText("模型与调用限制", { exact: true }).click();
     await page.getByRole("checkbox", { name: "训练结果分析", exact: true }).check();
+    await vision.check();
     await page.getByRole("combobox", { name: /调用模式/ }).selectOption("manual");
     await page.getByText("不自动请求方案或审查；可点击下方按钮，或让 DeepSeek 按需调用。", { exact: true }).waitFor();
     await page.getByRole("button", { name: "保存本会话设置" }).click();
     await page.getByText("本会话设置已保存。", { exact: true }).waitFor();
     assert.equal(getState("session-A").settings.mode, "manual");
+    assert.equal(getState("session-A").settings.autoVision, true);
     assert.ok(getState("session-A").settings.features.includes("training"));
 
     // A rejected mutation must leave the checked switch at the host-confirmed value.
@@ -242,6 +246,7 @@ async function main() {
     await page.evaluate(() => window.mountSession("session-B"));
     await page.getByRole("button", { name: "Codex 协作设置：关闭" }).click();
     assert.equal(await enabled.isChecked(), false);
+    assert.equal(await vision.isChecked(), false);
     assert.equal(await page.getByRole("checkbox", { name: "训练结果分析", exact: true }).isChecked(), false);
     await page.getByRole("button", { name: "关闭协作设置面板" }).click();
     await page.evaluate(() => window.mountSession("session-A"));

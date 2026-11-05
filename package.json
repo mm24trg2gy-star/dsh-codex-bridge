@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DeepSeek Harness 会话级 Codex 协作：共享工作区、计划、评审和逐步记录",
   "type": "module",
   "main": "./src/host.js",

@@ -6,7 +6,7 @@
 
 **[下载 Windows 安装包](https://github.com/ChangJiang326/dsh-codex-bridge/releases/latest)** · [更新记录](CHANGELOG.md) · [开发与验证](CONTRIBUTING.md)
 
-下载 Release 中的 `dsh-codex-bridge-0.3.0-windows.zip`，解压后双击 `Install.cmd`。GitHub 自动生成的 Source code 压缩包是源码，不含预打包的插件；手动安装可下载同一 Release 中的 `.tgz`。
+下载 Release 中的 `dsh-codex-bridge-0.4.0-windows.zip`，解压后双击 `Install.cmd`。GitHub 自动生成的 Source code 压缩包是源码，不含预打包的插件；手动安装可下载同一 Release 中的 `.tgz`。
 
 ## 使用
 
@@ -15,6 +15,8 @@
 3. 勾选需要的功能，打开 **在本会话启用协作**。更改其他设置后点击 **保存设置**。
 4. 自动模式下，每轮开始请求一次方案，轮末请求一次审查；DeepSeek 也可按需使用 `consult_codex`。方案或审查功能未勾选时跳过对应自动调用。
 5. 手动模式关闭自动计划、审查；面板按钮和 DeepSeek 按需调用仍可使用。面板请求仅显示结果，不会唤醒 DeepSeek。
+
+勾选并保存 **自动识图（当前会话）** 后，开启协作的会话收到用户图片时会交给 Codex 分析，将结果反馈给 DeepSeek；该选项默认关闭，在手动模式下也独立生效。图片会发送到当前 Codex 所配置的模型服务；模型需支持图片输入。识图与其他顾问请求共用每轮调用上限，失败或超额会明确提示。一次最多处理 8 张，每张不超过 20 MiB。QQ 图片暂不支持。
 
 新会话、复制出来的会话和子会话默认关闭。设置跟随会话 ID 保存。关闭协作或取消调用会终止本会话的 Codex 子进程，并丢弃晚到结果，不会取消 DeepSeek 或其训练任务。
 
@@ -33,7 +35,7 @@ Codex 使用当前 Harness 会话的真实工作目录。CLI 以 `read-only` san
   DECISIONS.md  最近一次顾问结论与验收项
 ```
 
-这不是完整逐字聊天备份。自动附带的对话最多 24,000 字符，记录分别提取最近内容；系统提示、隐藏推理、图片和二进制附件不会自动附带。关闭“共享上下文/读取记录”只关闭自动附带，Codex 仍能只读访问工作区文件；它不是文件访问权限开关。工作区内包含敏感资料时，应使用适当划分的项目目录。
+这不是完整逐字聊天备份。自动附带的对话最多 24,000 字符，记录分别提取最近内容；系统提示、隐藏推理和二进制附件不会自动附带。图片仅在开启自动识图后作为识图请求附件发送。关闭“共享上下文/读取记录”只关闭自动附带，Codex 仍能只读访问工作区文件；它不是文件访问权限开关。工作区内包含敏感资料时，应使用适当划分的项目目录。
 
 开启“每步保存”时由插件写入专用记录目录；Codex 不写项目文件。插件配置及最近结果保存在 `$DSH_HOME/plugins/codex-bridge/`，默认是用户目录下 `.dsh/plugins/codex-bridge/`。顾问结果限 256 KiB，超限会明确报错并可缩小范围重试。建议将项目中的 `.codex-bridge/` 加入 `.gitignore`。
 
@@ -46,7 +48,7 @@ Codex 使用当前 Harness 会话的真实工作目录。CLI 以 `read-only` san
 将安装包复制到另一台电脑，先打开 Harness 一次以初始化配置，再完全退出。进入安装包所在目录执行：
 
 ```powershell
-dsh plugin --profile desktop add ./dsh-codex-bridge-0.3.0.tgz
+dsh plugin --profile desktop add ./dsh-codex-bridge-0.4.0.tgz
 ```
 
 Windows 迁移包另含 `Install.cmd` / `Install.ps1`，双击 `Install.cmd` 安装插件；脚本可自动寻找 Harness，也支持 `-HarnessPath` 指定安装目录。安装前完全退出 Harness，重新打开后即可看到会话入口，再通过面板安装 CLI。安装包不包含本机账号、聊天记录、工作区或 `.codex` / `.dsh` 配置。
@@ -85,4 +87,4 @@ npm run check
 
 ## 当前范围
 
-本版提供文字、代码与训练结果顾问协作。训练本身仍由 DeepSeek 和本机工具执行。共享工作区不等于两个模型共享原生聊天记忆。QQ（AstrBot + SnowLuma）、自动识图、生图和视频生成按后续需求接入，本版尚未实现这些功能。
+本版提供文字、代码、图片识别与训练结果顾问协作。训练本身仍由 DeepSeek 和本机工具执行。共享工作区不等于两个模型共享原生聊天记忆。QQ 图片、生图和视频生成尚未接入。

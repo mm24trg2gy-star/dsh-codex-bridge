@@ -99,9 +99,9 @@ try {
         throw 'This installer is for Windows. On macOS/Linux, use the official dsh CLI manually.'
     }
     $problems = New-Object 'System.Collections.Generic.List[string]'
-    $package = Join-Path $PSScriptRoot 'dsh-codex-bridge-0.3.0.tgz'
+    $package = Join-Path $PSScriptRoot 'dsh-codex-bridge-0.4.0.tgz'
     if (-not (Test-Path -LiteralPath $package -PathType Leaf)) {
-        $problems.Add('Keep dsh-codex-bridge-0.3.0.tgz in the same folder as Install.ps1.')
+        $problems.Add('Keep dsh-codex-bridge-0.4.0.tgz in the same folder as Install.ps1.')
     }
 
     if ($HarnessPath) {

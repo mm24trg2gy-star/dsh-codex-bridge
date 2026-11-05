@@ -5,7 +5,7 @@ import { runCodex } from './codex-runner.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: false, mode: 'auto', features: ['plan', 'review'],
-  shareHistory: true, shareRecords: true, recordSteps: true,
+  shareHistory: true, shareRecords: true, recordSteps: true, autoVision: false,
   model: '', maxCallsPerTurn: 3, timeoutSeconds: 300,
 });
 const KINDS = ['plan', 'review', 'training'];
@@ -22,7 +22,7 @@ export function normalizeSettings(patch, previous = DEFAULT_SETTINGS) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('设置必须是对象');
   for (const key of Object.keys(patch)) if (!Object.hasOwn(DEFAULT_SETTINGS, key)) throw new Error('未知设置：' + key);
   const value = { ...structuredClone(previous), ...patch };
-  for (const key of ['enabled', 'shareHistory', 'shareRecords', 'recordSteps']) if (typeof value[key] !== 'boolean') throw new Error('无效开关：' + key);
+  for (const key of ['enabled', 'shareHistory', 'shareRecords', 'recordSteps', 'autoVision']) if (typeof value[key] !== 'boolean') throw new Error('无效开关：' + key);
   if (!['auto', 'manual'].includes(value.mode)) throw new Error('无效协作模式');
   if (!Array.isArray(value.features) || value.features.some(item => !KINDS.includes(item))) throw new Error('无效协作功能');
   value.features = [...new Set(value.features)];
@@ -210,12 +210,12 @@ export class BridgeService {
     ].filter(Boolean).join('\n\n');
   }
 
-  async request({ sessionId, workspace, kind, question, history = '', signal, turnId, source = 'manual' }) {
+  async request({ sessionId, workspace, kind, question, history = '', signal, turnId, source = 'manual', images = [] }) {
     if (this.disposed) throw new Error('插件已卸载');
     this.beforeRequest();
     const s = this.session(sessionId);
     if (!s.settings.enabled) throw new Error('当前会话尚未开启 Codex 协作');
-    if (!KINDS.includes(kind) || !s.settings.features.includes(kind)) throw new Error('当前会话未开启此协作功能');
+    if (kind === 'vision' ? !s.settings.autoVision || source !== 'vision' || !Array.isArray(images) || !images.length : !KINDS.includes(kind) || !s.settings.features.includes(kind)) throw new Error('当前会话未开启此协作功能');
     if (s.controller) throw new Error('当前会话已有 Codex 请求，请等待或取消');
     if (typeof question !== 'string' || !question.trim() || question.length > 20000) throw new Error('请求需为 1–20000 字的文本');
     if (signal?.aborted) throw cancelled();
@@ -239,7 +239,7 @@ export class BridgeService {
         atomicWrite(path.join(directory, 'TASK.md'), `# 当前协作请求\n\n会话：${sessionId}\n工作目录：${cwd}\n类型：${kind}\n来源：${source}\n运行：${runId}\n\n${question.trim()}\n`);
         this.appendProgress(s, `开始 Codex ${kind}：${runId}`);
       }
-      const output = await this.runner({ workspace: cwd, prompt, model: s.settings.model || undefined, timeoutMs: s.settings.timeoutSeconds * 1000, signal: controller.signal });
+      const output = await this.runner({ workspace: cwd, prompt, images, model: s.settings.model || undefined, timeoutMs: s.settings.timeoutSeconds * 1000, signal: controller.signal });
       if (controller.signal.aborted || signal?.aborted || epoch !== s.epoch || !s.settings.enabled || this.disposed) throw cancelled();
       if (Buffer.byteLength(JSON.stringify(output), 'utf8') > MAX_RESULT_BYTES) throw new Error('顾问结果过长，请缩小问题范围后重试');
       const result = { ...output, finishedAt: new Date().toISOString(), kind, runId };
