@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-bridge",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "DeepSeek Harness 会话级 Codex 协作：共享工作区、计划、评审和逐步记录",
   "repository": { "type": "git", "url": "git+https://github.com/mm24trg2gy-star/dsh-codex-bridge.git" },
   "homepage": "https://github.com/mm24trg2gy-star/dsh-codex-bridge",

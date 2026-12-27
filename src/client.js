@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
     const DEFAULTS = {
       enabled: false, mode: "auto", features: ["plan", "review"],
       shareHistory: true, shareRecords: true, recordSteps: true, autoVision: false,
-      model: "", maxCallsPerTurn: 3, timeoutSeconds: 300,
+      model: "", reasoningEffort: "", maxCallsPerTurn: 3, timeoutSeconds: 300,
     };
 
     const CSS = `
@@ -75,6 +75,7 @@ window.__ModuleLoader__.load({
         recordSteps: s.recordSteps !== false,
         autoVision: s.autoVision === true,
         model: typeof s.model === "string" ? s.model : "",
+        reasoningEffort: typeof s.reasoningEffort === "string" ? s.reasoningEffort : "",
         maxCallsPerTurn: Number.isInteger(s.maxCallsPerTurn) ? s.maxCallsPerTurn : DEFAULTS.maxCallsPerTurn,
         timeoutSeconds: Number.isInteger(s.timeoutSeconds) ? s.timeoutSeconds : DEFAULTS.timeoutSeconds,
       };
@@ -221,6 +222,60 @@ window.__ModuleLoader__.load({
             h("li", null, "网络失败时，检查本机网络或代理后重试；其他系统请按官方教程安装。")),
           h("p", { className: "dcb-help dcb-space" }, "也可在终端执行 ", h("code", null, "codex login"), " 登录，再运行 ", h("code", null, "codex login status"), " 检查。账号需具备 Codex 使用权限和额度。"),
           h("a", { href: "https://developers.openai.com/codex/cli", target: "_blank", rel: "noopener noreferrer" }, "打开 Codex 官方安装教程")));
+    }
+
+    const EFFORTS = { low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高", ultra: "极限" };
+
+    function ModelPicker({ rpc, draft, blocked, change }) {
+      const [models, setModels] = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [revision, setRevision] = useState(0);
+      useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        rpc("models", {}, controller.signal).then(value => {
+          if (!controller.signal.aborted) setModels(Array.isArray(value) ? value : []);
+        }).catch(() => {
+          if (!controller.signal.aborted) setModels([]);
+        }).finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+        return () => controller.abort();
+      }, [rpc, revision]);
+
+      const selected = models.find(item => item.slug === draft.model);
+      const levels = selected?.levels ?? [];
+      const missing = draft.reasoningEffort && !levels.includes(draft.reasoningEffort);
+      const chooseModel = event => {
+        const model = event.target.value;
+        change("model", model);
+        if (draft.reasoningEffort && !models.find(item => item.slug === model)?.levels.includes(draft.reasoningEffort)) {
+          change("reasoningEffort", "");
+        }
+      };
+      return h("section", null,
+        h("div", { className: "dcb-grid" },
+          h("label", { className: "dcb-label" }, "Codex 模型",
+            h("select", { value: draft.model, disabled: blocked, onChange: chooseModel },
+              h("option", { value: "" }, "CLI 默认"),
+              draft.model && !selected && h("option", { value: draft.model }, draft.model + "（自定义）"),
+              models.map(({ slug, displayName }) => h("option", { key: slug, value: slug }, displayName === slug ? slug : displayName + " · " + slug)))),
+          h("label", { className: "dcb-label" }, "⚡ 推理强度",
+            h("select", { value: draft.reasoningEffort, disabled: blocked || (!levels.length && !missing), onChange: event => change("reasoningEffort", event.target.value) },
+              h("option", { value: "" }, "CLI 默认"),
+              missing && h("option", { value: draft.reasoningEffort, disabled: true }, draft.reasoningEffort + "（目录未列出）"),
+              levels.map(level => {
+                const known = Object.hasOwn(EFFORTS, level);
+                return h("option", { key: level, value: level, disabled: !known }, known ? EFFORTS[level] + "（" + level + "）" : level);
+              })))),
+        h("div", { className: "dcb-row dcb-between dcb-space" },
+          h("span", { className: "dcb-help", role: "status" }, loading ? "正在读取本机模型目录…" :
+            !models.length ? "无法读取可用模型，可沿用 CLI 默认或手动输入。" :
+            missing ? "当前档位未在目录中列出，建议改用 CLI 默认。" : "仅影响本会话的 Codex 调用。"),
+          h("button", { type: "button", disabled: loading || blocked, onClick: () => setRevision(n => n + 1) }, "刷新模型")),
+        h("details", { className: "dcb-space" }, h("summary", null, "手动输入模型"),
+          h("label", { className: "dcb-label" }, "模型标识（留空使用 CLI 默认）",
+            h("input", { type: "text", value: draft.model, disabled: blocked, maxLength: 128, onChange: chooseModel }))));
     }
 
     function SessionControl({ sessionId, request, health, rpc }) {
@@ -386,6 +441,7 @@ window.__ModuleLoader__.load({
               snapshot?.runtime.error && h("p", { className: "dcb-error" }, errorText(snapshot.runtime.error)),
               (error || readError) && h("div", { role: "alert" }, h("p", { className: "dcb-error" }, error || readError), h("button", { type: "button", className: "dcb-space", disabled: Boolean(busy), onClick: () => { setError(""); refresh(); } }, "重新读取状态")),
               notice && h("p", { className: "dcb-help" }, notice)),
+            open && h(ModelPicker, { rpc, draft, blocked, change }),
             h(SetupPanel, { open, rpc, healthState, healthBusy, checkHealth, onHealth: acceptSetupHealth, running }),
             h("section", null, h("h3", null, "协作功能"),
               h("div", { className: "dcb-grid" }, FEATURES.map(([feature, label]) => h(React.Fragment, { key: feature }, check(label, draft.features.includes(feature), value => toggleFeature(feature, value), blocked)))),
@@ -403,9 +459,7 @@ window.__ModuleLoader__.load({
               h("p", { className: "dcb-help" }, "开关只控制自动附带内容，不限制工作区文件读取。"),
               snapshot?.workspace && h("p", { className: "dcb-help dcb-space" }, "工作区：", h("code", null, snapshot.workspace)),
               snapshot?.recordsPath && h("p", { className: "dcb-help" }, "协作记录：", h("code", null, snapshot.recordsPath))),
-            h("details", null, h("summary", null, "模型与调用限制"),
-              h("label", { className: "dcb-label" }, "Codex 模型（留空使用 CLI 默认配置）",
-                h("input", { type: "text", value: draft.model, disabled: blocked, placeholder: "使用已配置的默认模型", onChange: event => change("model", event.target.value) })),
+            h("details", null, h("summary", null, "调用限制"),
               h("div", { className: "dcb-grid dcb-space" },
                 h("label", { className: "dcb-label" }, "每轮最多调用次数", h("input", { type: "number", min: 1, max: 12, step: 1, value: draft.maxCallsPerTurn, disabled: blocked, onChange: event => change("maxCallsPerTurn", Number(event.target.value)) })),
                 h("label", { className: "dcb-label" }, "单次调用超时（秒）", h("input", { type: "number", min: 30, max: 1800, step: 1, value: draft.timeoutSeconds, disabled: blocked, onChange: event => change("timeoutSeconds", Number(event.target.value)) })))),

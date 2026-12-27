@@ -162,10 +162,24 @@ test('parses split UTF-8 JSONL and final line without newline; schema file is cl
   assert.equal(recorded.args[recorded.args.indexOf('--sandbox') + 1], 'read-only');
   assert.ok(recorded.args.includes('--ephemeral'));
   assert.ok(recorded.args.includes('approval_policy="never"'));
+  assert.ok(!recorded.args.includes('--model'));
+  assert.ok(!recorded.args.some(arg => arg.startsWith('model_reasoning_effort=')));
   assert.equal(recorded.args.at(-1), '-');
   assert.ok(recorded.prompt.endsWith(options.prompt));
   assert.deepEqual(recorded.schema.required.sort(), ['answer', 'checks', 'decision', 'nextSteps']);
   await assert.rejects(access(recorded.schemaPath));
+});
+
+test('reasoning override is a separate config argument and cannot inject options', async t => {
+  const { options, capture } = await setup(t, 'valid');
+  await assert.rejects(runCodex({ ...options, reasoningEffort: 'high" --bad' }), { code: 'CODEX_REASONING' });
+  await runCodex({ ...options, model: 'example', reasoningEffort: 'xhigh' });
+  const { args } = JSON.parse(await readFile(capture, 'utf8'));
+  assert.equal(args[args.indexOf('--model') + 1], 'example');
+  assert.ok(args.includes('approval_policy="never"'));
+  assert.ok(args.some((arg, i) => arg === '-c' && args[i + 1] === 'model_reasoning_effort="xhigh"'));
+  await runCodex({ ...options, reasoningEffort: '' });
+  assert.ok(!JSON.parse(await readFile(capture, 'utf8')).args.some(arg => arg.startsWith('model_reasoning_effort=')));
 });
 
 test('does not execute shell syntax in prompt or allow option injection in model', async t => {

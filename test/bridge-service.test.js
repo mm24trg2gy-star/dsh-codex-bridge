@@ -46,6 +46,25 @@ test('global running status remains true until cancelled consultation has settle
   assert.equal(service.isRunning(), false);
 });
 
+test('reasoning effort is strictly validated, persisted per session and passed to the runner', async t => {
+  assert.equal(normalizeSettings({}).reasoningEffort, '');
+  for (const reasoningEffort of ['', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
+    assert.equal(normalizeSettings({ reasoningEffort }).reasoningEffort, reasoningEffort);
+  }
+  for (const reasoningEffort of [undefined, null, false, ['low'], 'HIGH', 'high ', 'high"\nfoo', 'future']) {
+    assert.throws(() => normalizeSettings({ reasoningEffort }), /推理强度/);
+  }
+  const { service, workspace, stateDir } = setup(t);
+  service.configure('a', { enabled: true, model: 'custom/model', reasoningEffort: 'ultra' });
+  const calls = [];
+  const restored = new BridgeService({ stateDir, runner: async args => { calls.push(args); return answer(); } });
+  t.after(() => restored.dispose());
+  assert.equal(restored.get('b').settings.reasoningEffort, '');
+  await request(restored, workspace);
+  assert.equal(calls[0].model, 'custom/model');
+  assert.equal(calls[0].reasoningEffort, 'ultra');
+});
+
 test('fresh and copied sessions default off; configuration is isolated and persists', t => {
   const { service, stateDir } = setup(t);
   assert.equal(service.get('a').settings.enabled, false);

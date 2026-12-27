@@ -4,12 +4,12 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { BridgeService } from '../src/bridge-service.js';
-import { historyFor, installHost, rpcFetchHandler } from '../src/host.js';
+import { historyFor, installHost, readCodexModels, rpcFetchHandler } from '../src/host.js';
 
 const owner = { principal: { kind: 'owner' } };
 const output = { answer: 'Review complete', decision: 'proceed', nextSteps: ['Run tests'], checks: ['Check results'] };
 
-function fixture(t, customRunner) {
+function fixture(t, customRunner, listModels) {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-codex-host-test-'));
   const workspace = join(directory, 'workspace');
   mkdirSync(workspace);
@@ -46,7 +46,7 @@ function fixture(t, customRunner) {
   const first = makeAgent('session-one');
   const second = makeAgent('session-two');
   const host = installHost(ctx, {
-    service, defineTool: definition => definition,
+    service, listModels, defineTool: definition => definition,
     createUserMessage: message => ({ ...message, role: 'user', id: 'message-' + ++messageNumber }),
     healthCheck: async () => ({ available: true, authenticated: true, version: 'test', message: 'OK' }),
     createScope: (_ctx, agent) => ({
@@ -76,6 +76,42 @@ function fixture(t, customRunner) {
   return { host, ctx, service, calls, first, second, agents, listeners, tools, prompts, routes, call, enable, preStep, stop, workspace, signal };
 }
 
+test('models RPC is owner-only and exposes only visible, bounded picker fields', async t => {
+  let invocation;
+  const model = { slug: 'example', display_name: 'Example', visibility: 'list', instructions: 'private',
+    supported_reasoning_levels: [{ effort: 'high' }, { effort: 'high' }, null, { effort: 'future' }, { effort: '--bad arg' }] };
+  const f = fixture(t, undefined, signal => readCodexModels(signal, {
+    resolveCommand: async () => ({ file: 'verified', args: [] }),
+    execute: async (...args) => {
+      invocation = args;
+      return { stdout: JSON.stringify({ models: [null, model, model, { ...model, slug: '--bad' }, { ...model, slug: 'other', visibility: 'hide' }] }) };
+    },
+  }));
+  assert.ok(f.routes.has('/api/codex-bridge/models'));
+  assert.equal((await f.call('models', {}, { principal: { kind: 'agent' } })).ok, false);
+  assert.equal((await f.call('models', { executable: 'other' })).ok, false);
+  assert.equal(invocation, undefined);
+  assert.deepEqual(await f.call('models'), { ok: true, value: [{ slug: 'example', displayName: 'Example', levels: ['high', 'future'] }] });
+  const [file, args, options] = invocation;
+  assert.equal(file, 'verified');
+  assert.deepEqual(args, ['debug', 'models']);
+  assert.equal(options.shell, false);
+  assert.ok(options.timeout > 0 && options.maxBuffer <= 4 * 1024 * 1024);
+  assert.equal(f.calls.length, 0);
+});
+
+test('catalog failure leaves session RPC usable and never exposes CLI diagnostics', async t => {
+  const resolveCommand = async () => ({ file: 'verified', args: [] });
+  for (const stdout of ['invalid', 'null', '{}', '{"models":false}', '{"models":[{}]}']) {
+    assert.deepEqual(await readCodexModels(undefined, { resolveCommand, execute: async () => ({ stdout }) }), []);
+  }
+  const fail = async () => { throw new Error('private diagnostics'); };
+  assert.deepEqual(await readCodexModels(undefined, { resolveCommand: fail }), []);
+  const f = fixture(t, undefined, signal => readCodexModels(signal, { resolveCommand, execute: fail }));
+  assert.deepEqual(await f.call('models'), { ok: true, value: [] });
+  assert.equal((await f.call('get', { sessionId: f.first.id })).ok, true);
+});
+
 test('default off; owner controls and execution directories are enforced', async t => {
   const f = fixture(t);
   assert.equal(f.tools.size, 0);
@@ -99,7 +135,7 @@ test('tool registration is per enabled session and inherited tools cannot execut
   await f.call('configure', { sessionId: f.first.id, settings: { enabled: false } });
   assert.equal(f.tools.size, 0);
   assert.equal(f.prompts.size, 0);
-  assert.equal(f.routes.size, 8, 'disabling one session preserves the management and setup routes');
+  assert.equal(f.routes.size, 9, 'disabling one session preserves the management and setup routes');
   await assert.rejects(tool.execute({ kind: 'review', question: 'Review' }, { agent: f.first, signal: f.signal }), /仅授权/);
 });
 

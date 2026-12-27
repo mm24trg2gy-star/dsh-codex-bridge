@@ -16,7 +16,7 @@ const runtimeModules = process.env.CODEX_RUNTIME_MODULES || path.join(process.en
 const runtimeRequire = createRequire(path.join(runtimeModules, "package.json"));
 const { chromium } = runtimeRequire("playwright");
 const output = path.join(project, ".test-workspace", "client-smoke");
-const defaults = { enabled: false, mode: "auto", features: ["plan", "review"], shareHistory: true, shareRecords: true, recordSteps: true, model: "", maxCallsPerTurn: 3, timeoutSeconds: 300 };
+const defaults = { enabled: false, mode: "auto", features: ["plan", "review"], shareHistory: true, shareRecords: true, recordSteps: true, model: "", reasoningEffort: "", maxCallsPerTurn: 3, timeoutSeconds: 300 };
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });
@@ -111,6 +111,13 @@ async function main() {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ type: "server-response", rpcId: envelope.rpcId, result }));
         };
+        if (method === "models") {
+          assert.deepEqual(envelope.payload, {});
+          return reply({ ok: true, value: [
+            { slug: "example", displayName: "Example", levels: ["low", "high", "future"] },
+            { slug: "small", displayName: "Small", levels: ["low"] },
+          ] });
+        }
         if (method === "health") {
           await new Promise(resolve => setTimeout(resolve, healthDelayMs));
           if (!res.destroyed) return reply({ ok: true, value: { available: true, authenticated: true, version: "installed-runtime-smoke", message: "Codex CLI 可用" } });
@@ -172,6 +179,7 @@ async function main() {
     await page.evaluate(() => window.stopSmokeChurn());
     assert.equal(calls.filter(call => call.method === "health").length, 1, "same-session parent rerenders must not restart health");
     healthDelayMs = 0;
+    assert.equal(calls.filter(call => call.method === "models").length, 1);
     assert.equal(calls.some(call => call.method === "setup-start"), false, "opening the panel must never install or log in");
     await page.getByRole("button", { name: "完整环境检查", exact: true }).click();
     await page.getByText("正在检查完整环境…", { exact: true }).waitFor();
@@ -218,14 +226,21 @@ async function main() {
     assert.equal(await vision.isChecked(), false);
     await enabled.click();
     await page.waitForFunction(() => document.querySelector('.dcb-entry').textContent.includes('已开启'));
-    await page.getByText("模型与调用限制", { exact: true }).click();
+    const model = page.getByRole("combobox", { name: /Codex 模型/ });
+    const effort = page.getByRole("combobox", { name: /⚡ 推理强度/ });
+    await model.selectOption("example");
+    await effort.selectOption("high");
+    await model.selectOption("small");
+    assert.equal(await effort.inputValue(), "");
+    await effort.selectOption("low");
+    await page.getByText("调用限制", { exact: true }).click();
     await page.getByRole("spinbutton", { name: "每轮最多调用次数" }).fill("13");
     assert.equal(await page.getByRole("button", { name: "保存本会话设置" }).isEnabled(), false);
     await page.getByRole("spinbutton", { name: "每轮最多调用次数" }).fill("3");
     await page.getByRole("spinbutton", { name: "单次调用超时（秒）" }).fill("29");
     assert.equal(await page.getByRole("button", { name: "保存本会话设置" }).isEnabled(), false);
     await page.getByRole("spinbutton", { name: "单次调用超时（秒）" }).fill("300");
-    await page.getByText("模型与调用限制", { exact: true }).click();
+    await page.getByText("调用限制", { exact: true }).click();
     await page.getByRole("checkbox", { name: "训练结果分析", exact: true }).check();
     await vision.check();
     await page.getByRole("combobox", { name: /调用模式/ }).selectOption("manual");
@@ -233,6 +248,8 @@ async function main() {
     await page.getByRole("button", { name: "保存本会话设置" }).click();
     await page.getByText("本会话设置已保存。", { exact: true }).waitFor();
     assert.equal(getState("session-A").settings.mode, "manual");
+    assert.equal(getState("session-A").settings.model, "small");
+    assert.equal(getState("session-A").settings.reasoningEffort, "low");
     assert.equal(getState("session-A").settings.autoVision, true);
     assert.ok(getState("session-A").settings.features.includes("training"));
 
@@ -279,7 +296,7 @@ async function main() {
     assert.equal(getState("session-A").settings.enabled, false);
     assert.ok(calls.some(call => call.method === "cancel"));
     assert.ok(calls.some(call => call.method === "run" && call.payload.sessionId === "session-A"));
-    assert.ok(calls.every(call => call.method === "health" || call.method.startsWith("setup-") || ["session-A", "session-B"].includes(call.payload.sessionId)));
+    assert.ok(calls.every(call => ["health", "models"].includes(call.method) || call.method.startsWith("setup-") || ["session-A", "session-B"].includes(call.payload.sessionId)));
     await page.evaluate(() => window.disposeSmoke());
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: ["installed-react-moduleloader", "authenticated-rpc-carrier", "delayed-health-parent-rerenders", "explicit-setup-only", "full-environment-checklist", "optional-node-explanation", "explicit-proxy-sync", "setup-cancel-reopen", "setup-login-poll", "setup-does-not-enable-session", "setup-tutorial", "default-off", "configure-and-save", "numeric-bounds", "rejected-toggle", "session-isolation", "manual-run", "cancel", "poll-result", "narrow-layout"], runtime, screenshots: output, rpcCalls: calls.length }, null, 2));

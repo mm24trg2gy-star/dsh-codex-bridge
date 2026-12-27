@@ -1,14 +1,50 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { isAbsolute, join } from 'node:path';
 import { BridgeService, sessionKey } from './bridge-service.js';
-import { resolveCodexCommand } from './codex-runner.js';
+import { resolveCodexCommand, validModel } from './codex-runner.js';
 
 export const name = 'codex-bridge';
 export const inject = ['connection', 'agents', 'tools', 'workingDirectory', 'systemPrompt'];
 const SOURCE = 'codex-bridge';
 const KINDS = ['plan', 'review', 'training'];
 const SETUP_ENDPOINTS = ['setup-get', 'setup-start', 'setup-cancel'];
-const ENDPOINTS = ['get', 'configure', 'run', 'cancel', 'health', ...SETUP_ENDPOINTS];
+const ENDPOINTS = ['get', 'configure', 'run', 'cancel', 'health', 'models', ...SETUP_ENDPOINTS];
+
+// The full catalog can include large instructions. Only expose bounded picker fields.
+export async function readCodexModels(signal, { resolveCommand = resolveCodexCommand, execute = promisify(execFile) } = {}) {
+  try {
+    signal?.throwIfAborted();
+    const { file, args } = await resolveCommand();
+    signal?.throwIfAborted();
+    const { stdout } = await execute(file, [...args, 'debug', 'models'], {
+      signal, timeout: 10000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, shell: false,
+    });
+    const { models } = JSON.parse(stdout);
+    if (!Array.isArray(models)) return [];
+    const visible = new Map();
+    for (const item of models) {
+      if (item?.visibility !== 'list' || !validModel(item.slug) || visible.has(item.slug)) continue;
+      const name = typeof item.display_name === 'string' ? item.display_name.trim() : '';
+      const levels = new Set();
+      if (Array.isArray(item.supported_reasoning_levels)) {
+        for (const level of item.supported_reasoning_levels) {
+          if (typeof level?.effort === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(level.effort)) levels.add(level.effort);
+          if (levels.size === 32) break;
+        }
+      }
+      visible.set(item.slug, {
+        slug: item.slug, displayName: /^[^\x00-\x1f\x7f]{1,128}$/.test(name) ? name : item.slug,
+        levels: [...levels],
+      });
+      if (visible.size === 256) break;
+    }
+    return [...visible.values()];
+  } catch {
+    // Missing/older CLI, cancellation, oversized or malformed output. Never forward stderr.
+    return [];
+  }
+}
 
 function errorText(error) {
   return String(error instanceof Error ? error.message : error).slice(0, 1000);
@@ -149,7 +185,7 @@ export function rpcFetchHandler(endpoint, handleRpc) {
 }
 
 /** Host integration is injectable so session isolation can be tested without launching DSH. */
-export function installHost(ctx, { service, setupService, createScope, defineTool, createUserMessage, healthCheck = checkCodexHealth }) {
+export function installHost(ctx, { service, setupService, createScope, defineTool, createUserMessage, healthCheck = checkCodexHealth, listModels = readCodexModels }) {
   const sessions = new Map();
   const disposers = [];
   const pending = new Set();
@@ -348,6 +384,10 @@ export function installHost(ctx, { service, setupService, createScope, defineToo
       if (peer?.principal?.kind !== 'owner') return { ok: false, error: { code: 'codex-bridge/forbidden', message: '仅本机所有者可管理 Codex 协作', details: {} } };
       if (endpoint === 'health') return { ok: true, value: await healthCheck(signal) };
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('请求必须是对象');
+      if (endpoint === 'models') {
+        if (Object.keys(payload).length) throw new Error('模型目录请求不接受参数');
+        return { ok: true, value: await listModels(signal) };
+      }
       if (SETUP_ENDPOINTS.includes(endpoint)) {
         if (!setupService) throw new Error('Codex 安装服务尚未就绪');
         const allowed = endpoint === 'setup-start' ? ['action'] : [];

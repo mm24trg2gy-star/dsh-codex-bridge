@@ -45,7 +45,7 @@ test('candidate compatibility is exact, rejects malformed versions, and agrees w
     assert.equal(isSupportedDshVersion(value), false, String(value));
   }
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(manifest.version, '0.5.0');
+  assert.equal(manifest.version, '0.6.0');
   assert.equal(manifest.repository.url, 'git+https://github.com/mm24trg2gy-star/dsh-codex-bridge.git');
   assert.equal(manifest.homepage, 'https://github.com/mm24trg2gy-star/dsh-codex-bridge');
   assert.equal(manifest.bugs.url, manifest.homepage + '/issues');

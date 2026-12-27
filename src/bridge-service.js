@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import { runCodex } from './codex-runner.js';
+import { runCodex, validModel, validReasoningEffort } from './codex-runner.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: false, mode: 'auto', features: ['plan', 'review'],
   shareHistory: true, shareRecords: true, recordSteps: true, autoVision: false,
-  model: '', maxCallsPerTurn: 3, timeoutSeconds: 300,
+  model: '', reasoningEffort: '', maxCallsPerTurn: 3, timeoutSeconds: 300,
 });
 const KINDS = ['plan', 'review', 'training'];
 const MAX_RECORD_BYTES = 512 * 1024;
@@ -26,7 +26,8 @@ export function normalizeSettings(patch, previous = DEFAULT_SETTINGS) {
   if (!['auto', 'manual'].includes(value.mode)) throw new Error('无效协作模式');
   if (!Array.isArray(value.features) || value.features.some(item => !KINDS.includes(item))) throw new Error('无效协作功能');
   value.features = [...new Set(value.features)];
-  if (typeof value.model !== 'string' || (value.model !== '' && !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(value.model))) throw new Error('无效模型名称');
+  if (value.model !== '' && !validModel(value.model)) throw new Error('无效模型名称');
+  if (!validReasoningEffort(value.reasoningEffort)) throw new Error('无效推理强度，请留空或选择 low、medium、high、xhigh、max、ultra');
   for (const [key, min, max] of [['maxCallsPerTurn', 1, 12], ['timeoutSeconds', 30, 1800]]) {
     if (!Number.isSafeInteger(value[key]) || value[key] < min || value[key] > max) throw new Error(`${key} 必须在 ${min}–${max} 之间`);
   }
@@ -239,7 +240,10 @@ export class BridgeService {
         atomicWrite(path.join(directory, 'TASK.md'), `# 当前协作请求\n\n会话：${sessionId}\n工作目录：${cwd}\n类型：${kind}\n来源：${source}\n运行：${runId}\n\n${question.trim()}\n`);
         this.appendProgress(s, `开始 Codex ${kind}：${runId}`);
       }
-      const output = await this.runner({ workspace: cwd, prompt, images, model: s.settings.model || undefined, timeoutMs: s.settings.timeoutSeconds * 1000, signal: controller.signal });
+      const output = await this.runner({
+        workspace: cwd, prompt, images, model: s.settings.model || undefined, reasoningEffort: s.settings.reasoningEffort,
+        timeoutMs: s.settings.timeoutSeconds * 1000, signal: controller.signal,
+      });
       if (controller.signal.aborted || signal?.aborted || epoch !== s.epoch || !s.settings.enabled || this.disposed) throw cancelled();
       if (Buffer.byteLength(JSON.stringify(output), 'utf8') > MAX_RESULT_BYTES) throw new Error('顾问结果过长，请缩小问题范围后重试');
       const result = { ...output, finishedAt: new Date().toISOString(), kind, runId };
