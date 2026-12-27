@@ -11,6 +11,7 @@ import { apply, inject, installHost } from '../src/host.js';
 // Optional local integration tier. No model provider is mounted or called.
 const runtimeRoot = process.env.DSH_RUNTIME_ROOT || 'E:\\deepseek_harness\\resources\\app\\dsh\\node_modules\\@deepseek-ai';
 const canRun = existsSync(join(runtimeRoot, 'cordis', 'lib', 'index.js'));
+if (process.env.DSH_RUNTIME_ROOT) assert.ok(canRun, 'DSH_RUNTIME_ROOT must contain the installed Cordis runtime');
 const runtimeImport = name => import(pathToFileURL(join(runtimeRoot, name, 'lib', 'index.js')).href);
 
 test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { skip: !canRun }, async t => {
@@ -22,11 +23,12 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
   const toolModule = await runtimeImport('dsh-tools');
   const llmModule = await runtimeImport('dsh-llm');
   const agentModule = await runtimeImport('dsh-agent');
-  const { HostConnectionService } = await runtimeImport('dsh-client-connection');
+  const { ConnectionAuthentication, HostConnectionService } = await runtimeImport('dsh-client-connection');
   const ctx = new Context();
   class Connection extends HostConnectionService {
+    static inject = ['connection:authentication'];
     constructor(context) {
-      super(context, [], {});
+      super(context, []);
     }
   }
   class WorkingDirectory extends Service {
@@ -42,6 +44,7 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
     assert.ok(basename(target).startsWith('dsh-codex-runtime-test-'));
     rmSync(target, { recursive: true, force: true });
   });
+  await ctx.plugin(ConnectionAuthentication);
   await ctx.plugin(Connection);
   await ctx.plugin(WorkingDirectory);
   const api = ctx.connection.createSharedFetchHandler('/api');
@@ -54,9 +57,9 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
     assert.equal(response.status, 200);
     return (await response.json()).result;
   };
-  for (const name of ['dsh-system-prompt', 'dsh-tools', 'dsh-session', 'dsh-session-projection', 'dsh-agent', 'dsh-llm', 'dsh-agent-loop']) {
+  for (const name of ['dsh-system-prompt', 'dsh-tools', 'dsh-tool-registry-native', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-session-projection', 'dsh-agent', 'dsh-llm', 'dsh-agent-loop']) {
     const module = await runtimeImport(name);
-    await ctx.plugin(module.default, {});
+    await ctx.plugin(module.default ?? module, {});
   }
   const parentHandle = await ctx.agents.create({ sessionId: 'runtime-parent', meta: { cwd: workspace } });
   const childHandle = await ctx.agents.create({ sessionId: 'runtime-child', meta: { cwd: workspace }, parentAgent: parentHandle.agent });
@@ -89,10 +92,16 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
   assert.ok(ctx.tools.get('consult_codex', child), 'explicit scope ancestry inherits the parent tool');
   const assembly = await ctx.systemPrompt.assemble(agentModule.assembleContextFor(agent, signal));
   assert.ok(assembly.sections.some(section => section.name === 'codex-bridge:advisor'));
-  const toolResult = await ctx.tools.execute({ name: 'consult_codex', callId: 'integration-tool', arguments: { kind: 'review', question: 'Verify the registry' }, agent, signal });
+  const batch = await ctx.tools.execute({ calls: [{ type: 'tool-call', name: 'consult_codex', id: 'integration-tool', arguments: JSON.stringify({ kind: 'review', question: 'Verify the registry' }) }], agent, signal });
+  assert.equal(batch.results.length, 1);
+  assert.equal(batch.results[0].callId, 'integration-tool');
+  const toolResult = batch.results[0].result;
   assert.equal(toolResult.isError, false, JSON.stringify(toolResult));
   assert.match(toolResult.content[0].text, /Real registry integration passed/);
-  const denied = await ctx.tools.execute({ name: 'consult_codex', callId: 'integration-child', arguments: { kind: 'review', question: 'Do not inherit permission' }, agent: child, signal });
+  const deniedBatch = await ctx.tools.execute({ calls: [{ type: 'tool-call', name: 'consult_codex', id: 'integration-child', arguments: JSON.stringify({ kind: 'review', question: 'Do not inherit permission' }) }], agent: child, signal });
+  assert.equal(deniedBatch.results.length, 1);
+  assert.equal(deniedBatch.results[0].callId, 'integration-child');
+  const denied = deniedBatch.results[0].result;
   assert.equal(denied.isError, true);
   assert.match(denied.content[0].text, /子会话/);
   const user = llmModule.createUserMessage({ content: [{ type: 'text', text: 'Plan this task' }], source: { kind: 'user' } });

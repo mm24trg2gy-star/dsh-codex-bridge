@@ -171,15 +171,18 @@ test('setup POST routes enforce RPC envelope and body validation before starting
 });
 
 const runtimeRoot = process.env.DSH_RUNTIME_ROOT || 'E:\\deepseek_harness\\resources\\app\\dsh\\node_modules\\@deepseek-ai';
+const canRun = existsSync(join(runtimeRoot, 'dsh-client-connection', 'lib', 'index.js'));
+if (process.env.DSH_RUNTIME_ROOT) assert.ok(canRun, 'DSH_RUNTIME_ROOT must contain the installed Connection runtime');
 test('installed Connection rejects non-owner setup requests before the process service', {
-  skip: !existsSync(join(runtimeRoot, 'dsh-client-connection', 'lib', 'index.js')),
+  skip: !canRun,
 }, async t => {
   const runtimeImport = name => import(pathToFileURL(join(runtimeRoot, name, 'lib', 'index.js')).href);
   const { Context, Service } = await runtimeImport('cordis');
-  const { HostConnectionService } = await runtimeImport('dsh-client-connection');
+  const { ConnectionAuthentication, HostConnectionService } = await runtimeImport('dsh-client-connection');
   const ctx = new Context();
   class Connection extends HostConnectionService {
-    constructor(context) { super(context, [], {}); }
+    static inject = ['connection:authentication'];
+    constructor(context) { super(context, []); }
   }
   class Agents extends Service {
     constructor(context) { super(context, 'agents'); }
@@ -187,6 +190,7 @@ test('installed Connection rejects non-owner setup requests before the process s
   }
   let host;
   t.after(async () => { await host?.dispose(); await ctx.fiber.dispose(); });
+  await ctx.plugin(ConnectionAuthentication);
   await ctx.plugin(Connection);
   await ctx.plugin(Agents);
   const calls = [];

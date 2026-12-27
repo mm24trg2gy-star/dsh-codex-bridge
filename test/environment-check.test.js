@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectEnvironment, prepareTerminal, syncTerminalProxy, windowsEnvironment } from '../src/environment-check.js';
+import { readFile } from 'node:fs/promises';
+import { inspectEnvironment, isSupportedDshVersion, SUPPORTED_DSH_VERSION, prepareTerminal, syncTerminalProxy, windowsEnvironment } from '../src/environment-check.js';
 
 const health = { available: true, authenticated: true, version: 'codex-cli 0.146.0' };
 const facts = {
@@ -12,7 +13,7 @@ const facts = {
   installNetwork: 200, releaseNetwork: 200, terminalNetwork: 200, authNetwork: 200,
 };
 const inspect = (overrides = {}, options = {}) => inspectEnvironment({
-  health, platform: 'win32', hostVersion: '0.2.1-rc.3', nodeVersion: '24.21.0',
+  health, platform: 'win32', hostVersion: '0.4.0-rc.1', nodeVersion: '24.22.3',
   probe: async () => ({ ...facts, ...overrides }), ...options,
 });
 const row = (report, id) => report.checks.find(item => item.id === id);
@@ -30,13 +31,35 @@ test('standalone CLI can be ready without system Node, npm or Git', async () => 
 });
 
 test('old Harness or embedded Node blocks readiness even if a system Node is installed', async () => {
-  for (const hostVersion of ['0.2.0', '0.2.1-rc.2', '0.2.2-rc.1', '0.3.0']) {
+  for (const hostVersion of ['0.2.0', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.1-rc.12', '0.2.1', '0.2.10', '0.2.2-rc.1', '0.3.0', '0.4.0-alpha.3', '0.4.0-rc.0', '0.4.0-rc.2', '0.4.0', '0.4.1', '0.5.0']) {
     assert.equal(row(await inspect({ node: 'v24.21.0' }, { hostVersion }), 'harness').status, 'error');
   }
-  for (const hostVersion of ['0.2.1-rc.3', '0.2.1-rc.12', '0.2.1', '0.2.10']) {
+  for (const hostVersion of ['0.4.0-rc.1', '0.4.0-rc.1+build.123']) {
     assert.equal(row(await inspect({}, { hostVersion }), 'harness').status, 'ok');
   }
   assert.equal((await inspect({ node: 'v24.21.0' }, { nodeVersion: '22.18.0' })).ready, false);
+});
+
+test('candidate compatibility is exact, rejects malformed versions, and agrees with the manifest', async () => {
+  for (const value of [null, undefined, 4, {}, '', 'v0.4.0-rc.1', '0.4.0-rc.01', '0.4.0-rc.1 ', '0.4.0-rc.1+', '0.4.0-rc.1+build..1']) {
+    assert.equal(isSupportedDshVersion(value), false, String(value));
+  }
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(manifest.version, '0.5.0');
+  assert.equal(manifest.repository.url, 'git+https://github.com/mm24trg2gy-star/dsh-codex-bridge.git');
+  assert.equal(manifest.homepage, 'https://github.com/mm24trg2gy-star/dsh-codex-bridge');
+  assert.equal(manifest.bugs.url, manifest.homepage + '/issues');
+  assert.equal(manifest.license, 'MIT');
+  assert.equal(manifest.engines.dsh, '=' + SUPPORTED_DSH_VERSION);
+  const peers = Object.entries(manifest.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh-'));
+  assert.equal(peers.length, 9);
+  for (const [name, range] of peers) assert.equal(range, manifest.engines.dsh, name);
+  const report = await inspect();
+  assert.match(row(report, 'harness').detail, /0\.4\.0-rc\.1/);
+  assert.doesNotMatch(row(report, 'harness').detail, /0\.2\.1/);
+  const unknown = await inspect({}, { hostVersion: '' });
+  assert.equal(row(unknown, 'harness').status, 'warning');
+  assert.equal(unknown.ready, false);
 });
 
 test('one broken shell or a mismatched home is not a working terminal environment', async () => {
