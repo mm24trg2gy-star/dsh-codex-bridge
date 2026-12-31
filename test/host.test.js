@@ -9,7 +9,7 @@ import { historyFor, installHost, readCodexModels, rpcFetchHandler } from '../sr
 const owner = { principal: { kind: 'owner' } };
 const output = { answer: 'Review complete', decision: 'proceed', nextSteps: ['Run tests'], checks: ['Check results'] };
 
-function fixture(t, customRunner, listModels) {
+function fixture(t, customRunner, listModels, getQuota) {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-codex-host-test-'));
   const workspace = join(directory, 'workspace');
   mkdirSync(workspace);
@@ -46,7 +46,7 @@ function fixture(t, customRunner, listModels) {
   const first = makeAgent('session-one');
   const second = makeAgent('session-two');
   const host = installHost(ctx, {
-    service, listModels, defineTool: definition => definition,
+    service, listModels, getQuota, defineTool: definition => definition,
     createUserMessage: message => ({ ...message, role: 'user', id: 'message-' + ++messageNumber }),
     healthCheck: async () => ({ available: true, authenticated: true, version: 'test', message: 'OK' }),
     createScope: (_ctx, agent) => ({
@@ -75,6 +75,14 @@ function fixture(t, customRunner, listModels) {
   });
   return { host, ctx, service, calls, first, second, agents, listeners, tools, prompts, routes, call, enable, preStep, stop, workspace, signal };
 }
+
+test('quota is owner-only and rejects arbitrary arguments', async t => {
+  let calls = 0;
+  const f = fixture(t, undefined, undefined, async () => ++calls);
+  assert.equal((await f.call('quota', {}, { principal: { kind: 'agent' } })).ok, false);
+  assert.equal((await f.call('quota', { cwd: '.' })).ok, false);
+  assert.deepEqual(await f.call('quota'), { ok: true, value: 1 });
+});
 
 test('models RPC is owner-only and exposes only visible, bounded picker fields', async t => {
   let invocation;
@@ -135,7 +143,7 @@ test('tool registration is per enabled session and inherited tools cannot execut
   await f.call('configure', { sessionId: f.first.id, settings: { enabled: false } });
   assert.equal(f.tools.size, 0);
   assert.equal(f.prompts.size, 0);
-  assert.equal(f.routes.size, 9, 'disabling one session preserves the management and setup routes');
+  assert.equal(f.routes.size, 10, 'disabling one session preserves the management and setup routes');
   await assert.rejects(tool.execute({ kind: 'review', question: 'Review' }, { agent: f.first, signal: f.signal }), /仅授权/);
 });
 

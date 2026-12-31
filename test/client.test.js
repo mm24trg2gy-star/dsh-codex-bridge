@@ -5,6 +5,32 @@ import { runInNewContext } from 'node:vm';
 
 // Expose the closure locally without adding test exports to the DSH module.
 const source = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
+test('quota panel is click-only, renders zero, and cancels on close', async () => {
+  let factory, cleanup, signal, calls = 0;
+  const window = { __ModuleLoader__: { load: module => { factory = module.factory; } } };
+  runInNewContext(source.replace('return { apply, inject:', 'return { QuotaPanel, apply, inject:'), { window, AbortController });
+  const state = [], ref = { current: null };
+  let index;
+  const { QuotaPanel } = factory(() => ({
+    createElement: (type, props, ...children) => ({ type, props, children: children.flat() }),
+    useEffect(fn) { cleanup = fn(); }, useRef: () => ref,
+    useState(initial) { const i = index++; return [state[i] ?? initial, value => { state[i] = value; }]; },
+  }));
+  const rpc = async (name, payload, current) => {
+    assert.equal(name, 'quota'); signal = current; calls++;
+    return { windows: [{ minutes: 300, remaining: 0 }], points: '92' };
+  };
+  const render = () => { index = 0; return QuotaPanel({ rpc }); };
+  const click = render().children[0].children[1].props.onClick;
+  assert.equal(calls, 0);
+  await Promise.all([click(), click()]);
+  assert.equal(calls, 1);
+  assert.match(JSON.stringify(render()), /刷新额度.*5 小时 · 剩余 0%.*剩余点数：92/);
+  const pending = click(); cleanup(); await pending;
+  assert.equal(calls, 2);
+  assert.equal(signal.aborted, true);
+});
+
 function picker(models, settings) {
   let factory;
   const window = { __ModuleLoader__: { load: module => { factory = module.factory; } } };

@@ -4,13 +4,15 @@
 
 这是独立社区项目，与 DeepSeek、OpenAI 无官方隶属关系。采用 [MIT 许可证](LICENSE)。
 
-## 社区 fork（非官方）· 0.6.0
+## 社区 fork（非官方）· 0.7.1
+
+本版支持 **DSH `0.4.0-rc.1` 和 `0.4.0-rc.2`**。0.7.0 的清单只允许 rc.1，升级到 rc.2 后，DSH 会在加载插件前报 `incompatible-version`。0.7.1 已同步更新宿主范围、9 个 DSH peer 依赖和环境检查，无需添加版本豁免。其他候选版和正式版仍需单独验证。
+
+在「Codex 协作」的模型选择下方点「查看额度」，无需开启协作。只在点击时通过本机官方 `codex app-server` 查询当前 CLI 登录账号的订阅窗口、重置时间和可用点数（以服务返回为准），不是 DSH 主模型统计。查询会联网，不发送会话内容，不启动模型生成；关闭面板即清空显示。未返回的点数不作零处理。
 
 本 fork 基于 [ChangJiang326/dsh-codex-bridge](https://github.com/ChangJiang326/dsh-codex-bridge) **v0.4.0（commit `1371b1c`）**，采用 MIT，保留原作者 LICENSE 原文。维护地址：[mm24trg2gy-star/dsh-codex-bridge](https://github.com/mm24trg2gy-star/dsh-codex-bridge)。不代表上游、DeepSeek 或 OpenAI 官方发布。
 
-适配宿主范围严格限定为 **DSH `0.4.0-rc.1`**，不声明兼容旧 0.2、未来 rc 或正式版。原有输入框 **Codex 协作**、自动计划/审查、手动顾问、共享记录、环境安装/PATH/登录/代理和自动识图功能全部保留。真实运行时隔离测试已覆盖 Host 装配、工具执行、会话隔离、鉴权与卸载；浏览器 UI、真实 CLI/模型请求、安装/PATH/登录/代理及识图端到端仍未验证。
-
-**从本 fork 的 GitHub 地址安装，不要安装 npm 上的 `dsh-codex-bridge`：该同名包是另一项目。** 上游旧安装包不包含本适配。安装前请核对目标提交和版本。
+**请核对本 fork 的包名和版本。** npm 上的同名包属于另一项目，上游旧安装包不包含本适配。
 
 Host 直接启动的 CLI 和记录写入不自动继承 DSH 会话沙箱；远程执行主机支持未验证。
 
@@ -30,7 +32,7 @@ Host 直接启动的 CLI 和记录写入不自动继承 DSH 会话沙箱；远�
 
 手动请求需要会话已有运行实例；若刚新建的空会话提示尚未运行，先发送一条消息。默认每轮最多 3 次顾问调用，单次超时 300 秒；可在面板调整。每轮配额包括自动计划、审查和工具调用。手动面板在当前已知回合中也遵守配额。轮末审查最多一次，DeepSeek 修正后不会无限自动重审。
 
-### 0.6.0 · Codex 模型与 ⚡ 推理强度
+### Codex 模型与 ⚡ 推理强度
 
 打开面板或点击 **刷新模型** 时，宿主通过本机官方 CLI 的 `codex debug models` 读取可见模型的名称、标识和支持的推理档位。目录不会在后台轮询，读取目录不发起模型生成请求。旧版 CLI、读取失败或模型未列出时，可保留已保存的模型，也可展开 **手动输入模型** 填写标识。
 
@@ -57,17 +59,23 @@ Codex 使用当前 Harness 会话的真实工作目录。CLI 以 `read-only` san
 
 ## 安装与卸载
 
-本版要求 DeepSeek Harness `0.4.0-rc.1`；真实运行时隔离测试不替代用户环境端到端验收。插件使用 Harness 自带运行时；Windows 可在面板内安装官方独立 Codex CLI，无需另装 Node 或 npm。仅安装 ChatGPT 图形客户端不能保证 CLI 可用，面板会检查实际可运行的 CLI。登录需使用另一台电脑自己的账号，账号需具备相应 Codex 使用权限和额度。其他系统参见 [Codex 官方说明](https://developers.openai.com/codex/cli)。
+请先在 Harness 的关于页面确认版本为 `0.4.0-rc.1` 或 `0.4.0-rc.2`。插件使用 Harness 自带运行时。Windows 可在面板内安装官方独立 Codex CLI，无需另装 Node 或 npm。仅安装 ChatGPT 图形客户端不能保证 CLI 可用，面板会检查实际可运行的 CLI。请在本机登录具备相应 Codex 使用权限和额度的账号。其他系统参见 [Codex 官方说明](https://developers.openai.com/codex/cli)。
 
 插件没有自带 API Key，不读取或复制登录凭据，调用沿用所在电脑 CLI 的身份和提供方配置，模型与推理强度可按会话指定。健康检查成功只表示程序和登录可用，真实请求仍可能因模型、服务端或网络失败。顾问进程没有显式代理变量时会继承当前已启用的系统手动代理；只有点击 **同步系统代理到终端** 才写入用户代理环境变量。
 
-在 DSH 插件管理器的安装入口填入 GitHub 包地址：
+使用本地发布包时，先核对 `dsh-codex-bridge-0.7.1.tgz` 的 SHA256。完全退出桌面端（包括托盘）后，可在包所在目录用 Harness CLI 安装或更新。
+
+```powershell
+dsh plugin --profile desktop add .\dsh-codex-bridge-0.7.1.tgz --ignore-scripts
+```
+
+也可在 DSH 插件管理器中使用本 fork 的 GitHub 地址。请先确认目标提交的 `package.json` 包含需要的版本，默认分支不一定包含本地发布包的改动。
 
 ```text
 github:mm24trg2gy-star/dsh-codex-bridge
 ```
 
-安装前核对该仓库的版本及目标提交；默认分支可能变化。安装完成后按管理器提示处理生效步骤，再检查输入框旁的 Codex 协作入口。不要填裸 npm 包名，也不要下载上游 0.4.0 安装包替代本版。
+安装后按管理器提示重新加载或启动 Harness，再检查输入框旁的 **Codex 协作** 入口。不要填裸 npm 包名。
 
 ## 环境安装与登录
 
@@ -101,9 +109,11 @@ npm run check
 
 自动测试覆盖默认关闭、会话/子会话隔离、取消与超时、一次计划/审查防循环、设置持久化、共享记录边界、认证 RPC、CLI 结构化输出和 Windows 进程树清理。
 
-0.6.0 本地验证中，Node 24.22.3 通过 105 项，跳过 2 项运行时集成测试。使用 Electron-as-Node 加载本机 DSH ASAR 后，隔离测试 107 项全部通过。另用真实 CLI 读取了本机模型目录。调用参数通过模拟 CLI 验证，未发送真实模型请求，未做浏览器面板或识图端到端验收。
+0.7.1 在 Windows 上使用 DSH 自带的 Node 24.22.3 验证。无宿主时 110 项通过，3 项运行时测试跳过。使用桌面版 `0.4.0-rc.2` 的隔离运行时后，113 项全部通过，覆盖 bundle 加载、Host 装配、额度查询鉴权、工具执行、子会话隔离和卸载。另用 Chrome、宿主 React 19、ModuleLoader 和 Connection 通过 21 项界面检查，槽位挂载和服务端响应由本地测试代码模拟。
 
-真实运行时测试读取 `DSH_RUNTIME_ROOT`（指向安装分发中的 `@deepseek-ai` 包目录）；ASAR 安装需用 Electron-as-Node。可用 `--test-isolation=none` 避免测试文件进程隔离；显式设置的运行时路径无效时会失败，不静默跳过。未配置且默认路径不存在时，这两个集成用例仍为可选跳过。
+运行时测试读取 `DSH_RUNTIME_ROOT`，指向分发中的 `dsh/node_modules/@deepseek-ai`。ASAR 安装可将 `app.asar` 的 `dsh/` 及 `app.asar.unpacked` 对应文件按原结构合并到临时目录后运行。显式指定无效路径会失败。详见[开发与验证](CONTRIBUTING.md)。
+
+本次通过 rc.2 的版本检查器验证了 rc.1 的版本匹配，未重跑 rc.1 实机测试。未在实际 desktop profile 中安装，未查询真实账号额度或发起模型请求，也未做安装、登录、PATH、代理和识图的端到端验收。
 
 ## 当前范围
 

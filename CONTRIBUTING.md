@@ -9,12 +9,18 @@ npm run check
 
 ## 可选的 Harness 集成测试
 
-已验证的宿主版本为 `0.2.1-rc.3`。设置 `DSH_RUNTIME_ROOT` 指向安装目录下 `resources/app/dsh/node_modules/@deepseek-ai`，再执行上述测试。没有可用宿主时，相关集成用例会跳过；跳过不代表已完成宿主验收。
+0.7.1 支持 `0.4.0-rc.1` 和 `0.4.0-rc.2`，本次以 rc.2 为验收目标。将 `DSH_RUNTIME_ROOT` 指向完整分发中的 `dsh/node_modules/@deepseek-ai`，再执行上述测试。没有可用宿主时，3 项集成用例会跳过。显式指定的路径无效时，测试会失败。
+
+对于桌面版 ASAR 安装，可在 `.test-workspace/rc2/` 下解出 `resources/app.asar` 内的 `dsh/`，并按相同相对路径合并 `resources/app.asar.unpacked/dsh/` 中的文件。保留整个 `node_modules`，包括非 scoped 依赖。使用与该分发配套的 Node。以下示例在临时 PowerShell 会话中运行，测试只使用临时目录和模拟顾问。
+
+```powershell
+$env:DSH_RUNTIME_ROOT = (Resolve-Path '.test-workspace/rc2/dsh/node_modules/@deepseek-ai').Path
+node --test test/*.test.js
+```
 
 界面检查单独运行，使用真实 Harness 的 React、ModuleLoader、Connection，并以隔离服务模拟顾问结果，不发送真实模型请求：
 
 ```powershell
-$env:DSH_MODULES = 'D:/Apps/DeepSeek Harness/resources/app/dsh/node_modules'
 $env:CODEX_RUNTIME_MODULES = 'D:/dev/browser-tools/node_modules'
 $env:CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 node test/client-smoke.cjs

@@ -7,11 +7,12 @@ import { codexEnvironment, resolveCodexCommand, terminateTree } from './codex-ru
 
 const script = fileURLToPath(new URL('./windows-environment.ps1', import.meta.url));
 const error = message => new Error(message);
-// Exact candidate target, kept in sync with engines.dsh and DSH peers by tests.
+// Exact releases only. DSH includes prereleases even for broad SemVer ranges.
 // SemVer build metadata does not affect precedence or exact-range matching.
-export const SUPPORTED_DSH_VERSION = '0.4.0-rc.1';
+export const SUPPORTED_DSH_VERSIONS = Object.freeze(['0.4.0-rc.1', '0.4.0-rc.2']);
 export function isSupportedDshVersion(version) {
-  return typeof version === 'string' && /^0\.4\.0-rc\.1(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version);
+  return typeof version === 'string' &&
+    SUPPORTED_DSH_VERSIONS.includes(version.replace(/\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/, ''));
 }
 const versionAtLeast = (value, minimum) => {
   const parts = String(value).replace(/^v/, '').split('.').map(Number);
@@ -67,7 +68,8 @@ export async function windowsEnvironment(action, { signal, stateDir, command } =
 async function harnessVersion() {
   try {
     const entry = new URL(import.meta.resolve('@deepseek-ai/dsh-agent'));
-    return JSON.parse(await readFile(new URL('../package.json', entry), 'utf8')).version;
+    // DSH's executable filesystem intercepts string paths.
+    return JSON.parse(await readFile(fileURLToPath(new URL('../package.json', entry)), 'utf8')).version;
   } catch { return null; }
 }
 
@@ -76,7 +78,7 @@ export async function inspectEnvironment({ health, signal, stateDir, platform = 
   const add = (id, label, status, required, detail, fix = null) => checks.push({ id, label, status, required, detail, fix });
   const hv = hostVersion ?? await harnessVersion();
   const compatible = isSupportedDshVersion(hv);
-  add('harness', 'Harness 兼容版本', hv ? compatible ? 'ok' : 'error' : 'warning', true, hv ? `${hv}；本适配候选仅声明支持 ${SUPPORTED_DSH_VERSION}，其他版本需重新验证。版本匹配不代表端到端调用已验证。` : '无法确认宿主版本，请在 Harness 关于页面核对。');
+  add('harness', 'Harness 兼容版本', hv ? compatible ? 'ok' : 'error' : 'warning', true, hv ? `${hv}；本插件支持 ${SUPPORTED_DSH_VERSIONS.join(' 和 ')}，其他版本需重新验证。版本匹配不代表端到端调用已验证。` : '无法确认宿主版本，请在 Harness 关于页面核对。');
   add('runtime', 'Harness 内置 Node.js', versionAtLeast(nodeVersion, [22, 19, 0]) ? 'ok' : 'error', true, `${nodeVersion}；要求 22.19.0 或更高，随 Harness 更新。`);
   add('cli', 'Codex CLI 启动', health?.available ? 'ok' : 'error', true, health?.available ? health.version || 'CLI 可以运行。' : '未找到可运行的 CLI，点击配置环境安装。', health?.available ? null : 'install');
   add('login', 'Codex 账号登录', health?.authenticated ? 'ok' : 'warning', true, health?.authenticated ? 'CLI 报告已登录；账号额度与模型权限需实际请求验证。' : '请在浏览器完成登录。', health?.authenticated ? null : 'login');

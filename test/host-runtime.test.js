@@ -1,18 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { BridgeService } from '../src/bridge-service.js';
+import { inspectEnvironment, isSupportedDshVersion } from '../src/environment-check.js';
 import { apply, inject, installHost } from '../src/host.js';
+import manifest from '../package.json' with { type: 'json' };
 
 // Optional local integration tier. No model provider is mounted or called.
 const runtimeRoot = process.env.DSH_RUNTIME_ROOT || 'E:\\deepseek_harness\\resources\\app\\dsh\\node_modules\\@deepseek-ai';
 const canRun = existsSync(join(runtimeRoot, 'cordis', 'lib', 'index.js'));
 if (process.env.DSH_RUNTIME_ROOT) assert.ok(canRun, 'DSH_RUNTIME_ROOT must contain the installed Cordis runtime');
 const runtimeImport = name => import(pathToFileURL(join(runtimeRoot, name, 'lib', 'index.js')).href);
+
+test('installed DSH admits the profile bundle without exemptions and agrees with environment checks', { skip: !canRun }, async t => {
+  const { evaluatePluginCompatibility, getDshRuntimeVersion, loadProfileDirectory, composeEntries } = await runtimeImport('dsh-app-boot');
+  assert.equal(evaluatePluginCompatibility(manifest), undefined, getDshRuntimeVersion());
+  // engines.dsh takes precedence. Check the fallback peer ranges independently.
+  const { engines, ...peersOnly } = manifest;
+  const previous = { ...manifest, version: '0.7.0', engines: { ...engines, dsh: '=0.4.0-rc.1' } };
+  assert.deepEqual(evaluatePluginCompatibility(previous, {}, '0.4.0-rc.2').requirements, { 'engines.dsh': '=0.4.0-rc.1' });
+  for (const version of ['0.4.0-rc.0', '0.4.0-rc.1', '0.4.0-rc.1.1', '0.4.0-rc.2', '0.4.0-rc.2+build.42', '0.4.0-rc.3', '0.4.0', '0.4.1']) {
+    for (const candidate of [manifest, peersOnly]) {
+      assert.equal(evaluatePluginCompatibility(candidate, {}, version) === undefined, isSupportedDshVersion(version), version);
+    }
+  }
+
+  const profile = mkdtempSync(join(tmpdir(), 'dsh-codex-profile-test-'));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const bundle = join(profile, 'node_modules', manifest.name);
+  mkdirSync(bundle, { recursive: true });
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    private: true, dependencies: { [manifest.name]: manifest.version }, dsh: { profile: { bundles: [manifest.name] } },
+  }));
+  for (const file of ['package.json', 'cordis.patch.yml']) copyFileSync(new URL('../' + file, import.meta.url), join(bundle, file));
+  const loaded = loadProfileDirectory('dsh', profile, resolve(runtimeRoot, '../../package.json'), { userLayer: false });
+  assert.deepEqual(loaded.skippedBundles, []);
+  assert.deepEqual(loaded.layers.map(layer => layer.packageName), [manifest.name]);
+  const entries = composeEntries(loaded.layers.map(layer => layer.patches));
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, manifest.name);
+  assert.notEqual(entries[0].disabled, true);
+});
 
 test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { skip: !canRun }, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-codex-runtime-test-'));
@@ -62,26 +94,37 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
     await ctx.plugin(module.default ?? module, {});
   }
   const parentHandle = await ctx.agents.create({ sessionId: 'runtime-parent', meta: { cwd: workspace } });
-  const childHandle = await ctx.agents.create({ sessionId: 'runtime-child', meta: { cwd: workspace }, parentAgent: parentHandle.agent });
   const agent = parentHandle.agent;
+  const childHandle = await ctx.agents.create({
+    sessionId: 'runtime-child', meta: { cwd: workspace, parentSession: agent.id, origin: 'subagent', delegationDepth: 1 },
+  });
   const child = childHandle.agent;
+  assert.equal(child.session.header.parentSession, agent.id);
+  assert.equal(child.session.header.origin, 'subagent');
   const signal = new AbortController().signal;
   const calls = [];
   const service = new BridgeService({ stateDir: join(directory, 'state'), runner: async args => {
     calls.push(args);
     return { answer: 'Real registry integration passed', decision: 'proceed', nextSteps: [], checks: [] };
   } });
+  let quotaReads = 0;
+  const quota = { windows: [{ minutes: 300, remaining: 0 }], points: null };
   const hostFiber = ctx.plugin({
     name: 'codex-bridge-test', inject,
     apply(pluginCtx) {
       ownedHost = installHost(pluginCtx, {
         service, createScope: scopeModule.createScope, defineTool: toolModule.defineTool,
         createUserMessage: llmModule.createUserMessage,
+        getQuota: async () => { quotaReads++; return quota; },
       });
     },
   });
   await hostFiber;
   assert.equal((await fetchRpc('get', { sessionId: agent.id }, signal, { principal: { kind: 'other' } })).status, 403, 'the actual Connection rejects non-owner peers before the plugin callback');
+  assert.equal((await fetchRpc('quota', {}, signal, { principal: { kind: 'agent' } })).status, 403);
+  assert.equal(quotaReads, 0);
+  assert.deepEqual(await rpc('quota', {}, signal, { principal: { kind: 'owner' } }), { ok: true, value: quota });
+  assert.equal(quotaReads, 1);
   assert.equal(ctx.tools.get('consult_codex', agent), undefined);
   const configured = await rpc('configure', { sessionId: agent.id, settings: { enabled: true } }, signal, { principal: { kind: 'owner' } });
   assert.equal(configured.ok, true, JSON.stringify(configured));
@@ -105,7 +148,9 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
   assert.equal(denied.isError, true);
   assert.match(denied.content[0].text, /子会话/);
   const user = llmModule.createUserMessage({ content: [{ type: 'text', text: 'Plan this task' }], source: { kind: 'user' } });
-  const decision = await ctx.waterfall(scopeModule.scopeTarget(agent, agent), 'agent/pre-step', { agent, turn: 1, step: 1, signal, messages: [user] }, async () => ({ kind: 'enter', messages: [user] }));
+  const decision = await ctx.waterfall(scopeModule.scopeTarget(agent, agent), 'agent/pre-step', {
+    agent, turn: 1, step: 1, signal, messages: [user], modelSelection: { provider: 'fixture', model: 'fixture' },
+  }, async () => ({ kind: 'enter', messages: [user] }));
   assert.equal(decision.messages.length, 2);
   assert.equal(Object.isFrozen(decision.messages[1]), true);
   agent.inject(decision.messages[1]);
@@ -122,7 +167,7 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
   // Resolve only the plugin's bare DSH imports against the installed distribution.
   // This tests its exported apply() without installing test-only dependencies.
   const hooks = registerHooks({ resolve(specifier, context, next) {
-    if (['@deepseek-ai/dsh-scope', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-home-paths'].includes(specifier)) {
+    if (['@deepseek-ai/dsh-scope', '@deepseek-ai/dsh-tools', '@deepseek-ai/dsh-llm', '@deepseek-ai/dsh-home-paths', '@deepseek-ai/dsh-agent'].includes(specifier)) {
       return { url: pathToFileURL(join(runtimeRoot, specifier.split('/')[1], 'lib', 'index.js')).href, shortCircuit: true };
     }
     return next(specifier, context);
@@ -131,6 +176,10 @@ test('installed Cordis, scopes, tools, agent loop and actual plugin apply', { sk
   let actualFiber;
   try {
     process.env.DSH_HOME = join(directory, 'dsh-home');
+    const report = await inspectEnvironment({ platform: 'win32', probe: async () => ({}) });
+    const harness = report.checks.find(row => row.id === 'harness');
+    assert.equal(harness.status, 'ok', harness.detail);
+    assert.ok(harness.detail.startsWith((await runtimeImport('dsh-app-boot')).getDshRuntimeVersion() + '；'));
     actualFiber = ctx.plugin({ name: 'codex-bridge-actual-apply', inject, apply });
     await actualFiber;
   } finally {

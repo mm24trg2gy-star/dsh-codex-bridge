@@ -278,6 +278,38 @@ window.__ModuleLoader__.load({
             h("input", { type: "text", value: draft.model, disabled: blocked, maxLength: 128, onChange: chooseModel }))));
     }
 
+    function QuotaPanel({ rpc }) {
+      const [snapshot, setSnapshot] = useState(undefined);
+      const [loading, setLoading] = useState(false);
+      const active = useRef(null);
+      useEffect(() => () => active.current?.abort(), []);
+      async function refresh() {
+        if (active.current) return;
+        const controller = new AbortController();
+        active.current = controller;
+        setLoading(true);
+        const result = await rpc('quota', {}, controller.signal).catch(() => null);
+        if (controller.signal.aborted) return;
+        active.current = null;
+        setSnapshot(result ?? null);
+        setLoading(false);
+      }
+      return h('section', { className: 'dcb-space', 'aria-label': 'Codex 额度' },
+        h('div', { className: 'dcb-row dcb-between' }, h('strong', null, 'Codex 额度'),
+          h('button', { type: 'button', disabled: loading, onClick: refresh },
+            loading ? '读取中…' : snapshot ? '刷新额度' : '查看额度')),
+        h('div', { role: 'status', className: 'dcb-help' },
+          loading ? '正在查询本机登录的 Codex 账号…' : snapshot === undefined ? '仅点击时查询，不调用模型。' :
+          !snapshot ? '未取得额度，请检查 Codex 登录、网络和客户端版本。' : [
+            ...snapshot.windows.map(({ minutes, remaining, reset }, i) => {
+              const label = minutes === 10080 ? '每周' : minutes % 60 ? minutes + ' 分钟' : minutes / 60 + ' 小时';
+              return h('div', { key: i }, label + ' · 剩余 ' + remaining + '%',
+                reset && ' · ' + new Date(reset).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' 重置');
+            }),
+            snapshot.points !== null && h('div', { key: 'points' }, '剩余点数：' + snapshot.points),
+          ]));
+    }
+
     function SessionControl({ sessionId, request, health, rpc }) {
       const [open, setOpen] = useState(false);
       const [snapshot, setSnapshot] = useState(null);
@@ -442,6 +474,7 @@ window.__ModuleLoader__.load({
               (error || readError) && h("div", { role: "alert" }, h("p", { className: "dcb-error" }, error || readError), h("button", { type: "button", className: "dcb-space", disabled: Boolean(busy), onClick: () => { setError(""); refresh(); } }, "重新读取状态")),
               notice && h("p", { className: "dcb-help" }, notice)),
             open && h(ModelPicker, { rpc, draft, blocked, change }),
+            open && h(QuotaPanel, { rpc }),
             h(SetupPanel, { open, rpc, healthState, healthBusy, checkHealth, onHealth: acceptSetupHealth, running }),
             h("section", null, h("h3", null, "协作功能"),
               h("div", { className: "dcb-grid" }, FEATURES.map(([feature, label]) => h(React.Fragment, { key: feature }, check(label, draft.features.includes(feature), value => toggleFeature(feature, value), blocked)))),

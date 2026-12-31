@@ -11,7 +11,8 @@ const { pathToFileURL } = require("node:url");
 const { createRequire } = require("node:module");
 
 const project = path.resolve(__dirname, "..");
-const dshModules = process.env.DSH_MODULES || "E:/deepseek_harness/resources/app/dsh/node_modules";
+const dshRoot = process.env.DSH_RUNTIME_ROOT || (process.env.DSH_MODULES && path.join(process.env.DSH_MODULES, "@deepseek-ai"));
+assert.ok(dshRoot, "Set DSH_RUNTIME_ROOT to the extracted node_modules/@deepseek-ai directory");
 const runtimeModules = process.env.CODEX_RUNTIME_MODULES || path.join(process.env.USERPROFILE, ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules");
 const runtimeRequire = createRequire(path.join(runtimeModules, "package.json"));
 const { chromium } = runtimeRequire("playwright");
@@ -20,18 +21,21 @@ const defaults = { enabled: false, mode: "auto", features: ["plan", "review"], s
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });
-  const front = path.join(dshModules, "@deepseek-ai/dsh-web-frontend/dist/assets");
-  const shellFile = fs.readdirSync(front).find(name => /^index-.*\.js$/.test(name));
-  assert.ok(shellFile, "DSH frontend shell must be installed");
-  const shell = fs.readFileSync(path.join(front, shellFile), "utf8");
-  const registryName = shell.match(/function (\w+)\(\)\{return\{react:/)?.[1];
-  const bootStart = shell.lastIndexOf("const Ls=globalThis.dshDesktopBoot");
-  assert.ok(registryName && bootStart > 0, "Installed DSH frontend shape changed; refresh smoke runtime extraction");
-  // Serve the installed platform definitions without starting its full application.
-  const platform = shell.slice(0, bootStart) + `\nexport { ${registryName} as dshStaticModules };`;
-  const modulePackage = path.join(dshModules, "@deepseek-ai/dsh-client-modules/lib");
+  // The 0.4 browser loader resolves React through a stage-one provider and its
+  // local chunks. No minified shell symbols or full desktop boot are needed.
+  const reactPackage = path.join(dshRoot, "dsh-client-ui-react");
+  const react = JSON.parse(fs.readFileSync(path.join(reactPackage, "package.json"), "utf8"));
+  const reactLib = path.join(reactPackage, "lib");
+  const reactBundle = fs.readdirSync(reactLib).filter(file => /^client(?:\.[\w.-]+)?\.js$/.test(file))
+    .map(file => fs.readFileSync(path.join(reactLib, file), "utf8")).join("\n");
+  const modulePackage = path.join(dshRoot, "dsh-client-modules/lib");
   const { bootInjections } = await import(pathToFileURL(path.join(modulePackage, "index.js")).href);
-  const manifest = { rev: "isolated-client-smoke", entries: [], batches: [], release: { version: "0.2.1-rc.3" } };
+  const { name: id, version: rev } = react;
+  const manifest = {
+    rev: "isolated-client-smoke", release: { version: rev },
+    entries: [{ id, rev, url: "react.js", immediately: react.dsh.client.immediately }],
+    batches: [{ phase: "bootstrap", rev, url: "react.js", entries: [id] }],
+  };
   const bootstrap = bootInjections(manifest).find(row => row.kind === "script").text;
   const records = new Map();
   const calls = [];
@@ -51,19 +55,18 @@ async function main() {
   const assets = new Map([
     ["/bootstrap.js", bootstrap],
     ["/modules.js", fs.readFileSync(path.join(modulePackage, "client.js"), "utf8")],
-    ["/connection.js", fs.readFileSync(path.join(dshModules, "@deepseek-ai/dsh-client-connection/lib/client.browser.js"), "utf8")],
+    ["/connection.js", fs.readFileSync(path.join(dshRoot, "dsh-client-connection/lib/client.browser.js"), "utf8")],
     ["/bridge.js", fs.readFileSync(path.join(project, "src/client.js"), "utf8")],
-    ["/assets/platform.js", platform],
+    ["/react.js", reactBundle],
   ]);
 
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSH Codex Bridge UI smoke</title><style>body{font:14px system-ui;margin:28px;background:#f7f8fb;color:#20242c}#app{padding:20px;background:#fff;border:1px solid #ddd;border-radius:12px}</style><script src="/bootstrap.js"></script><script src="/modules.js"></script><script src="/connection.js"></script><script src="/bridge.js"></script></head><body><h1>DSH session toolbar</h1><div id="app"></div><script type="module">
-    import { dshStaticModules } from '/assets/platform.js';
-    const staticModules = dshStaticModules();
-    const modules = window.__ModuleLoader__.create({boot:${JSON.stringify(manifest)},staticModules});
+    import '/react.js';
+    const modules = window.__ModuleLoader__.create({boot:${JSON.stringify(manifest)},staticModules:[]});
     const connectionPlugin = await modules.import('@deepseek-ai/dsh-client-connection');
     const plugin = await modules.import('dsh-codex-bridge');
-    const React = staticModules.react;
-    const ReactDOM = staticModules['react-dom/client'];
+    const React = await modules.import('react');
+    const ReactDOM = await modules.import('react-dom/client');
     let registration;
     const cleanups=[];
     const ctx={
@@ -92,10 +95,6 @@ async function main() {
         res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
         return res.end(assets.get(pathname));
       }
-      if (req.method === "GET" && /^\/assets\/vendor-[\w-]+\.js$/.test(pathname)) {
-        res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
-        return res.end(fs.readFileSync(path.join(front, path.basename(pathname))));
-      }
       if (req.method === "POST" && pathname.startsWith("/api/codex-bridge/")) {
         if (!req.headers.cookie?.includes("bridge_smoke_auth=authenticated")) { res.writeHead(401); return res.end("unauthorized"); }
         let text = "";
@@ -111,6 +110,10 @@ async function main() {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ type: "server-response", rpcId: envelope.rpcId, result }));
         };
+        if (method === "quota") {
+          assert.deepEqual(envelope.payload, {});
+          return reply({ ok: true, value: { windows: [{ minutes: 300, remaining: 0 }], points: "92" } });
+        }
         if (method === "models") {
           assert.deepEqual(envelope.payload, {});
           return reply({ ok: true, value: [
@@ -159,6 +162,7 @@ async function main() {
   try {
     browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH || "C:/Program Files/Google/Chrome/Application/chrome.exe" });
     page = await browser.newPage({ viewport: { width: 1100, height: 1000 } });
+    await page.route("**/*", route => route.request().url().startsWith(url) ? route.continue() : route.abort());
     page.setDefaultTimeout(10000);
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
@@ -167,7 +171,7 @@ async function main() {
     const runtime = await page.evaluate(() => window.smokeReady);
     assert.equal(runtime.loader, "live");
     assert.equal(runtime.connection, "function");
-    assert.ok(runtime.reactVersion.startsWith("18."));
+    assert.ok(runtime.reactVersion.startsWith("19."));
     await page.getByRole("button", { name: "Codex 协作设置：关闭" }).click();
     // DSH's parent slot may render repeatedly while an RPC is pending. Function
     // identities created by inject must not repeatedly abort the same session.
@@ -181,6 +185,11 @@ async function main() {
     healthDelayMs = 0;
     assert.equal(calls.filter(call => call.method === "models").length, 1);
     assert.equal(calls.some(call => call.method === "setup-start"), false, "opening the panel must never install or log in");
+    assert.equal(calls.some(call => call.method === "quota"), false, "opening the panel must not query quota");
+    await page.getByRole("button", { name: "查看额度", exact: true }).click();
+    await page.getByText("5 小时 · 剩余 0%", { exact: true }).waitFor();
+    await page.getByText("剩余点数：92", { exact: true }).waitFor();
+    assert.equal(calls.filter(call => call.method === "quota").length, 1);
     await page.getByRole("button", { name: "完整环境检查", exact: true }).click();
     await page.getByText("正在检查完整环境…", { exact: true }).waitFor();
     setupState = { ...setupState, phase: "ready", busy: false, message: "检查已完成，请处理下方标出的项目。",
@@ -296,10 +305,10 @@ async function main() {
     assert.equal(getState("session-A").settings.enabled, false);
     assert.ok(calls.some(call => call.method === "cancel"));
     assert.ok(calls.some(call => call.method === "run" && call.payload.sessionId === "session-A"));
-    assert.ok(calls.every(call => ["health", "models"].includes(call.method) || call.method.startsWith("setup-") || ["session-A", "session-B"].includes(call.payload.sessionId)));
+    assert.ok(calls.every(call => ["health", "models", "quota"].includes(call.method) || call.method.startsWith("setup-") || ["session-A", "session-B"].includes(call.payload.sessionId)));
     await page.evaluate(() => window.disposeSmoke());
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ passed: ["installed-react-moduleloader", "authenticated-rpc-carrier", "delayed-health-parent-rerenders", "explicit-setup-only", "full-environment-checklist", "optional-node-explanation", "explicit-proxy-sync", "setup-cancel-reopen", "setup-login-poll", "setup-does-not-enable-session", "setup-tutorial", "default-off", "configure-and-save", "numeric-bounds", "rejected-toggle", "session-isolation", "manual-run", "cancel", "poll-result", "narrow-layout"], runtime, screenshots: output, rpcCalls: calls.length }, null, 2));
+    console.log(JSON.stringify({ passed: ["installed-react-moduleloader", "authenticated-rpc-carrier", "delayed-health-parent-rerenders", "explicit-quota-only", "explicit-setup-only", "full-environment-checklist", "optional-node-explanation", "explicit-proxy-sync", "setup-cancel-reopen", "setup-login-poll", "setup-does-not-enable-session", "setup-tutorial", "default-off", "configure-and-save", "numeric-bounds", "rejected-toggle", "session-isolation", "manual-run", "cancel", "poll-result", "narrow-layout"], dsh: rev, runtime, screenshots: output, rpcCalls: calls.length }, null, 2));
   } catch (error) {
     if (page) {
       await page.screenshot({ path: path.join(output, "failure.png"), fullPage: true }).catch(() => {});

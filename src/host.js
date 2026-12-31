@@ -3,13 +3,14 @@ import { promisify } from 'node:util';
 import { isAbsolute, join } from 'node:path';
 import { BridgeService, sessionKey } from './bridge-service.js';
 import { resolveCodexCommand, validModel } from './codex-runner.js';
+import { readQuota } from './quota.js';
 
 export const name = 'codex-bridge';
 export const inject = ['connection', 'agents', 'tools', 'workingDirectory', 'systemPrompt'];
 const SOURCE = 'codex-bridge';
 const KINDS = ['plan', 'review', 'training'];
 const SETUP_ENDPOINTS = ['setup-get', 'setup-start', 'setup-cancel'];
-const ENDPOINTS = ['get', 'configure', 'run', 'cancel', 'health', 'models', ...SETUP_ENDPOINTS];
+const ENDPOINTS = ['get', 'configure', 'run', 'cancel', 'health', 'models', 'quota', ...SETUP_ENDPOINTS];
 
 // The full catalog can include large instructions. Only expose bounded picker fields.
 export async function readCodexModels(signal, { resolveCommand = resolveCodexCommand, execute = promisify(execFile) } = {}) {
@@ -185,7 +186,7 @@ export function rpcFetchHandler(endpoint, handleRpc) {
 }
 
 /** Host integration is injectable so session isolation can be tested without launching DSH. */
-export function installHost(ctx, { service, setupService, createScope, defineTool, createUserMessage, healthCheck = checkCodexHealth, listModels = readCodexModels }) {
+export function installHost(ctx, { service, setupService, createScope, defineTool, createUserMessage, healthCheck = checkCodexHealth, listModels = readCodexModels, getQuota = readQuota }) {
   const sessions = new Map();
   const disposers = [];
   const pending = new Set();
@@ -384,6 +385,10 @@ export function installHost(ctx, { service, setupService, createScope, defineToo
       if (peer?.principal?.kind !== 'owner') return { ok: false, error: { code: 'codex-bridge/forbidden', message: '仅本机所有者可管理 Codex 协作', details: {} } };
       if (endpoint === 'health') return { ok: true, value: await healthCheck(signal) };
       if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('请求必须是对象');
+      if (endpoint === 'quota') {
+        if (Object.keys(payload).length) throw new Error('额度查询不接受参数');
+        return { ok: true, value: await getQuota(signal) };
+      }
       if (endpoint === 'models') {
         if (Object.keys(payload).length) throw new Error('模型目录请求不接受参数');
         return { ok: true, value: await listModels(signal) };
